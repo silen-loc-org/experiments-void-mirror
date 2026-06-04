@@ -10,6 +10,7 @@ pub struct AppState {
     pub db_pool: sqlx::SqlitePool,
     pub db_path: String,
     pub max_db_size: u64,
+    pub api_key: Option<String>,
 }
 
 #[get("/up")]
@@ -23,6 +24,21 @@ async fn ingest(
     payload: web::Bytes,
     state: web::Data<AppState>,
 ) -> Result<HttpResponse, Error> {
+    if let Some(ref expected_key) = state.api_key {
+        let authenticated = req
+            .headers()
+            .get("Authorization")
+            .and_then(|h| h.to_str().ok())
+            .and_then(|s| s.strip_prefix("Bearer ").map(|token| token.trim()))
+            .is_some_and(|key| key == expected_key);
+
+        if !authenticated {
+            return Ok(
+                HttpResponse::Unauthorized().body("Unauthorized: Invalid or missing API key")
+            );
+        }
+    }
+
     let encoding = req
         .headers()
         .get("X-Content-Encoding")
@@ -75,10 +91,13 @@ async fn main() -> std::io::Result<()> {
     println!("Initializing database at {}", db_path);
     let db_pool = db::init_db(&db_path).await.map_err(std::io::Error::other)?;
 
+    let api_key = env::var("API_KEY").ok();
+
     let state = web::Data::new(AppState {
         db_pool,
         db_path,
         max_db_size,
+        api_key,
     });
 
     println!("Starting server at 127.0.0.1:9180");
@@ -157,6 +176,7 @@ mod tests {
             db_pool: db_pool.clone(),
             db_path: db_path.to_string(),
             max_db_size: 1_000_000,
+            api_key: None,
         });
 
         let app = test::init_service(App::new().app_data(state.clone()).service(ingest)).await;
@@ -196,6 +216,7 @@ mod tests {
             db_pool: db_pool.clone(),
             db_path: db_path.to_string(),
             max_db_size: 1_000_000,
+            api_key: None,
         });
 
         let app = test::init_service(App::new().app_data(state.clone()).service(ingest)).await;
@@ -245,6 +266,7 @@ mod tests {
             db_pool: db_pool.clone(),
             db_path: db_path.to_string(),
             max_db_size: 1_000_000,
+            api_key: None,
         });
 
         let app = test::init_service(App::new().app_data(state.clone()).service(ingest)).await;
@@ -295,6 +317,7 @@ mod tests {
             db_pool: db_pool.clone(),
             db_path: db_path.to_string(),
             max_db_size: 100_000, // 100 KB
+            api_key: None,
         });
 
         let app = test::init_service(App::new().app_data(state.clone()).service(ingest)).await;
@@ -333,6 +356,62 @@ mod tests {
             "Pruning did not happen, row count is still {}",
             row.0
         );
+
+        db_pool.close().await;
+        let _ = std::fs::remove_file(db_path);
+        let _ = std::fs::remove_file(format!("{}-wal", db_path));
+        let _ = std::fs::remove_file(format!("{}-shm", db_path));
+    }
+
+    #[actix_web::test]
+    async fn test_api_key_auth() {
+        let db_path = "test_api_key_auth.db";
+        let _ = std::fs::remove_file(db_path);
+
+        let db_pool = db::init_db(db_path).await.unwrap();
+        let state = web::Data::new(AppState {
+            db_pool: db_pool.clone(),
+            db_path: db_path.to_string(),
+            max_db_size: 1_000_000,
+            api_key: Some("secret-token-42".to_string()),
+        });
+
+        let app = test::init_service(App::new().app_data(state.clone()).service(ingest)).await;
+
+        let logs = make_test_logs(1);
+        let payload = serde_json::to_vec(&logs).unwrap();
+
+        // 1. Send request without Authorization header -> should fail with 401
+        let req = test::TestRequest::post()
+            .uri("/ingest")
+            .insert_header(("Content-Type", "application/json"))
+            .set_payload(payload.clone())
+            .to_request();
+
+        let resp = test::call_service(&app, req).await;
+        assert_eq!(resp.status().as_u16(), 401);
+
+        // 2. Send request with incorrect Authorization header -> should fail with 401
+        let req = test::TestRequest::post()
+            .uri("/ingest")
+            .insert_header(("Content-Type", "application/json"))
+            .insert_header(("Authorization", "Bearer wrong-token"))
+            .set_payload(payload.clone())
+            .to_request();
+
+        let resp = test::call_service(&app, req).await;
+        assert_eq!(resp.status().as_u16(), 401);
+
+        // 3. Send request with correct Authorization header -> should succeed
+        let req = test::TestRequest::post()
+            .uri("/ingest")
+            .insert_header(("Content-Type", "application/json"))
+            .insert_header(("Authorization", "Bearer secret-token-42"))
+            .set_payload(payload)
+            .to_request();
+
+        let resp = test::call_service(&app, req).await;
+        assert!(resp.status().is_success());
 
         db_pool.close().await;
         let _ = std::fs::remove_file(db_path);

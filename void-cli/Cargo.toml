@@ -1,0 +1,15 @@
+[package]
+name = "void-cli"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+minreq = "2.11"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+chrono = { version = "0.4", features = ["serde"] }
+log = { version = "0.4", features = ["std"] }
+pico-args = "0.5"
+void-common = { path = "../void-common" }
+void-logger = { path = "../void-logger" }

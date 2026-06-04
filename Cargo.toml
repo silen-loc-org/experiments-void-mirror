@@ -19,5 +19,6 @@ members = [
     ".",
     "void-logger",
     "void-common",
+    "void-cli",
 ]
 

@@ -26,7 +26,7 @@ use chrono::Utc;
 use log::{Log, Metadata, Record};
 use serde_json::Value;
 use std::collections::HashMap;
-use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
 use std::time::{Duration, Instant};
 use void_common::LogLine;
 
@@ -76,6 +76,7 @@ impl VoidLogger {
         let content_type = builder.content_type;
         let batch_size = builder.batch_size;
         let batch_timeout = builder.batch_timeout;
+        let api_key = builder.api_key;
 
         std::thread::spawn(move || {
             worker_loop(
@@ -85,6 +86,7 @@ impl VoidLogger {
                 content_type,
                 batch_size,
                 batch_timeout,
+                api_key,
             );
         });
 
@@ -198,6 +200,7 @@ pub struct VoidLoggerBuilder {
     content_encoding: ContentEncoding,
     content_type: ContentType,
     console_output: ConsoleOutput,
+    api_key: Option<String>,
 }
 
 impl VoidLoggerBuilder {
@@ -213,6 +216,7 @@ impl VoidLoggerBuilder {
             content_encoding: ContentEncoding::Identity,
             content_type: ContentType::Json,
             console_output: ConsoleOutput::Split,
+            api_key: None,
         }
     }
 
@@ -266,6 +270,11 @@ impl VoidLoggerBuilder {
         self
     }
 
+    pub fn api_key(mut self, api_key: impl Into<String>) -> Self {
+        self.api_key = Some(api_key.into());
+        self
+    }
+
     pub fn init(self) -> Result<(), log::SetLoggerError> {
         let max_level = self.max_level;
         let logger = VoidLogger::new(self);
@@ -282,6 +291,7 @@ fn worker_loop(
     content_type: ContentType,
     batch_size: usize,
     batch_timeout: Duration,
+    api_key: Option<String>,
 ) {
     let mut buffer = Vec::with_capacity(batch_size);
     let mut first_log_time: Option<Instant> = None;
@@ -312,14 +322,26 @@ fn worker_loop(
                 }
                 buffer.push(log);
                 if buffer.len() >= batch_size {
-                    send_batch(&url, &buffer, content_encoding, content_type);
+                    send_batch(
+                        &url,
+                        &buffer,
+                        content_encoding,
+                        content_type,
+                        api_key.as_deref(),
+                    );
                     buffer.clear();
                     first_log_time = None;
                 }
             }
             Ok(LogCommand::Flush(ack_tx)) => {
                 if !buffer.is_empty() {
-                    send_batch(&url, &buffer, content_encoding, content_type);
+                    send_batch(
+                        &url,
+                        &buffer,
+                        content_encoding,
+                        content_type,
+                        api_key.as_deref(),
+                    );
                     buffer.clear();
                     first_log_time = None;
                 }
@@ -327,20 +349,38 @@ fn worker_loop(
             }
             Ok(LogCommand::Shutdown) => {
                 if !buffer.is_empty() {
-                    send_batch(&url, &buffer, content_encoding, content_type);
+                    send_batch(
+                        &url,
+                        &buffer,
+                        content_encoding,
+                        content_type,
+                        api_key.as_deref(),
+                    );
                 }
                 break;
             }
             Err(RecvTimeoutError::Timeout) => {
                 if !buffer.is_empty() {
-                    send_batch(&url, &buffer, content_encoding, content_type);
+                    send_batch(
+                        &url,
+                        &buffer,
+                        content_encoding,
+                        content_type,
+                        api_key.as_deref(),
+                    );
                     buffer.clear();
                     first_log_time = None;
                 }
             }
             Err(RecvTimeoutError::Disconnected) => {
                 if !buffer.is_empty() {
-                    send_batch(&url, &buffer, content_encoding, content_type);
+                    send_batch(
+                        &url,
+                        &buffer,
+                        content_encoding,
+                        content_type,
+                        api_key.as_deref(),
+                    );
                 }
                 break;
             }
@@ -348,7 +388,13 @@ fn worker_loop(
     }
 }
 
-fn send_batch(url: &str, batch: &[LogLine], encoding: ContentEncoding, content_type: ContentType) {
+fn send_batch(
+    url: &str,
+    batch: &[LogLine],
+    encoding: ContentEncoding,
+    content_type: ContentType,
+    api_key: Option<&str>,
+) {
     if batch.is_empty() {
         return;
     }
@@ -391,8 +437,8 @@ fn send_batch(url: &str, batch: &[LogLine], encoding: ContentEncoding, content_t
         ContentEncoding::Identity => (serialized, "identity"),
         #[cfg(feature = "gzip")]
         ContentEncoding::Gzip => {
-            use flate2::write::GzEncoder;
             use flate2::Compression;
+            use flate2::write::GzEncoder;
             use std::io::Write;
             let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
             if encoder.write_all(&serialized).is_ok() {
@@ -429,8 +475,8 @@ fn send_batch(url: &str, batch: &[LogLine], encoding: ContentEncoding, content_t
             #[cfg(feature = "gzip")]
             // We can use flate2 for deflate since gzip feature includes flate2
             {
-                use flate2::write::DeflateEncoder;
                 use flate2::Compression;
+                use flate2::write::DeflateEncoder;
                 use std::io::Write;
                 let mut encoder = DeflateEncoder::new(Vec::new(), Compression::default());
                 if encoder.write_all(&serialized).is_ok() {
@@ -461,13 +507,17 @@ fn send_batch(url: &str, batch: &[LogLine], encoding: ContentEncoding, content_t
         ContentType::MsgPack => "application/msgpack",
     };
 
-    let response = minreq::post(url)
+    let mut request = minreq::post(url)
         .with_header("Content-Type", content_type_header)
         .with_header("Content-Encoding", content_encoding_header)
         .with_header("X-Content-Encoding", content_encoding_header)
-        .with_timeout(5)
-        .with_body(compressed)
-        .send();
+        .with_timeout(5);
+
+    if let Some(key) = api_key {
+        request = request.with_header("Authorization", format!("Bearer {}", key));
+    }
+
+    let response = request.with_body(compressed).send();
 
     match response {
         Ok(res) => {
@@ -522,7 +572,8 @@ mod tests {
             .service_name("test-service")
             .max_level(log::LevelFilter::Info)
             .batch_size(1) // send immediately
-            .add_metadata("env", "testing");
+            .add_metadata("env", "testing")
+            .api_key("super-secret-logger-key");
 
         let logger = VoidLogger::new(builder);
 
@@ -546,6 +597,7 @@ mod tests {
 
         // Assert HTTP headers
         assert!(req_str.contains("POST /ingest HTTP/1.1"));
+        assert!(req_str.contains("Authorization: Bearer super-secret-logger-key"));
         let req_str_lower = req_str.to_lowercase();
         assert!(req_str_lower.contains("content-type: application/json"));
 
