@@ -12,3 +12,12 @@ sqlx = { version = "0.8", features = ["runtime-tokio", "sqlite", "chrono", "json
 zstd = "0.13"
 flate2 = "1.0"
 chrono = { version = "0.4", features = ["serde"] }
+void-common = { path = "void-common" }
+
+[workspace]
+members = [
+    ".",
+    "void-logger",
+    "void-common",
+]
+

@@ -1,8 +1,8 @@
-pub mod models;
-pub mod db;
 pub mod compress;
+pub mod db;
+pub mod models;
 
-use actix_web::{App, HttpResponse, HttpServer, Responder, get, post, web, HttpRequest, Error};
+use actix_web::{App, Error, HttpRequest, HttpResponse, HttpServer, Responder, get, post, web};
 use compress::{ContentEncoding, ContentType};
 use std::env;
 
@@ -48,10 +48,13 @@ async fn ingest(
     let count = logs.len();
 
     if let Err(e) = db::insert_logs(&state.db_pool, &logs).await {
-        return Ok(HttpResponse::InternalServerError().body(format!("Database insert error: {}", e)));
+        return Ok(
+            HttpResponse::InternalServerError().body(format!("Database insert error: {}", e))
+        );
     }
 
-    if let Err(e) = db::enforce_size_limit(&state.db_pool, &state.db_path, state.max_db_size).await {
+    if let Err(e) = db::enforce_size_limit(&state.db_pool, &state.db_path, state.max_db_size).await
+    {
         eprintln!("Failed to enforce size limit: {}", e);
     }
 
@@ -70,9 +73,7 @@ async fn main() -> std::io::Result<()> {
         .unwrap_or(1_073_741_824); // 1 GB in bytes
 
     println!("Initializing database at {}", db_path);
-    let db_pool = db::init_db(&db_path)
-        .await
-        .map_err(std::io::Error::other)?;
+    let db_pool = db::init_db(&db_path).await.map_err(std::io::Error::other)?;
 
     let state = web::Data::new(AppState {
         db_pool,
@@ -96,13 +97,13 @@ async fn main() -> std::io::Result<()> {
 mod tests {
     use super::*;
     use crate::models::LogLine;
-    use actix_web::{test, App};
+    use actix_web::{App, test};
+    use chrono::Utc;
+    use flate2::Compression;
+    use flate2::write::GzEncoder;
     use serde_json::json;
     use std::collections::HashMap;
-    use chrono::Utc;
     use std::io::Write;
-    use flate2::write::GzEncoder;
-    use flate2::Compression;
 
     fn compress_zstd(data: &[u8]) -> Vec<u8> {
         let mut encoder = zstd::stream::write::Encoder::new(Vec::new(), 0).unwrap();
@@ -120,7 +121,11 @@ mod tests {
         (0..count)
             .map(|i| LogLine {
                 timestamp: Utc::now() - chrono::Duration::seconds((count - i) as i64),
-                severity: if i % 2 == 0 { "INFO".to_string() } else { "ERROR".to_string() },
+                severity: if i % 2 == 0 {
+                    "INFO".to_string()
+                } else {
+                    "ERROR".to_string()
+                },
                 message: format!("Log message {}", i),
                 service: "test-service".to_string(),
                 metadata: {
@@ -154,11 +159,7 @@ mod tests {
             max_db_size: 1_000_000,
         });
 
-        let app = test::init_service(
-            App::new()
-                .app_data(state.clone())
-                .service(ingest)
-        ).await;
+        let app = test::init_service(App::new().app_data(state.clone()).service(ingest)).await;
 
         let logs = make_test_logs(5);
         let payload = serde_json::to_vec(&logs).unwrap();
@@ -197,11 +198,7 @@ mod tests {
             max_db_size: 1_000_000,
         });
 
-        let app = test::init_service(
-            App::new()
-                .app_data(state.clone())
-                .service(ingest)
-        ).await;
+        let app = test::init_service(App::new().app_data(state.clone()).service(ingest)).await;
 
         let logs = make_test_logs(10);
         let msgpack_bytes = rmp_serde::to_vec(&logs).unwrap();
@@ -218,7 +215,11 @@ mod tests {
         if !resp.status().is_success() {
             let status = resp.status();
             let body = test::read_body(resp).await;
-            panic!("test_ingest_zstd_msgpack failed with status {}: {:?}", status, String::from_utf8_lossy(&body));
+            panic!(
+                "test_ingest_zstd_msgpack failed with status {}: {:?}",
+                status,
+                String::from_utf8_lossy(&body)
+            );
         }
 
         // Verify count
@@ -246,11 +247,7 @@ mod tests {
             max_db_size: 1_000_000,
         });
 
-        let app = test::init_service(
-            App::new()
-                .app_data(state.clone())
-                .service(ingest)
-        ).await;
+        let app = test::init_service(App::new().app_data(state.clone()).service(ingest)).await;
 
         let logs = make_test_logs(3);
         let json_bytes = serde_json::to_vec(&logs).unwrap();
@@ -267,7 +264,11 @@ mod tests {
         if !resp.status().is_success() {
             let status = resp.status();
             let body = test::read_body(resp).await;
-            panic!("test_ingest_gzip_json failed with status {}: {:?}", status, String::from_utf8_lossy(&body));
+            panic!(
+                "test_ingest_gzip_json failed with status {}: {:?}",
+                status,
+                String::from_utf8_lossy(&body)
+            );
         }
 
         // Verify count
@@ -289,21 +290,17 @@ mod tests {
         let _ = std::fs::remove_file(db_path);
 
         let db_pool = db::init_db(db_path).await.unwrap();
-        
+
         let state = web::Data::new(AppState {
             db_pool: db_pool.clone(),
             db_path: db_path.to_string(),
             max_db_size: 100_000, // 100 KB
         });
 
-        let app = test::init_service(
-            App::new()
-                .app_data(state.clone())
-                .service(ingest)
-        ).await;
+        let app = test::init_service(App::new().app_data(state.clone()).service(ingest)).await;
 
         // Ingest large batch to exceed 100 KB
-        let logs = make_test_logs(1500); 
+        let logs = make_test_logs(1500);
         let json_bytes = serde_json::to_vec(&logs).unwrap();
 
         let req = test::TestRequest::post()
@@ -319,7 +316,11 @@ mod tests {
         assert!(path.exists());
         let file_size = std::fs::metadata(path).unwrap().len();
         println!("Pruned database file size: {} bytes", file_size);
-        assert!(file_size <= 100_000, "Database size {} exceeded limit of 100,000", file_size);
+        assert!(
+            file_size <= 100_000,
+            "Database size {} exceeded limit of 100,000",
+            file_size
+        );
 
         // Verify that the row count is less than the ingested 1500, meaning pruning occurred.
         let row: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM logs")
@@ -327,7 +328,11 @@ mod tests {
             .await
             .unwrap();
         println!("Pruned database row count: {}", row.0);
-        assert!(row.0 < 1500, "Pruning did not happen, row count is still {}", row.0);
+        assert!(
+            row.0 < 1500,
+            "Pruning did not happen, row count is still {}",
+            row.0
+        );
 
         db_pool.close().await;
         let _ = std::fs::remove_file(db_path);

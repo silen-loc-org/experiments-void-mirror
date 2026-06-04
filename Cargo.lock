@@ -1252,6 +1252,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "minreq"
+version = "2.14.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "05015102dad0f7d61691ca347e9d9d9006685a64aefb3d79eecf62665de2153d"
+
+[[package]]
 name = "mio"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2365,6 +2371,31 @@ dependencies = [
  "serde",
  "serde_json",
  "sqlx",
+ "void-common",
+ "zstd",
+]
+
+[[package]]
+name = "void-common"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "void-logger"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "flate2",
+ "log",
+ "minreq",
+ "rmp-serde",
+ "serde",
+ "serde_json",
+ "void-common",
  "zstd",
 ]
 

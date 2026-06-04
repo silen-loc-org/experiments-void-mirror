@@ -1,7 +1,7 @@
-use sqlx::{SqlitePool, sqlite::SqliteConnectOptions};
-use std::str::FromStr;
-use std::path::Path;
 use crate::models::LogLine;
+use sqlx::{SqlitePool, sqlite::SqliteConnectOptions};
+use std::path::Path;
+use std::str::FromStr;
 
 pub async fn init_db(db_path: &str) -> Result<SqlitePool, sqlx::Error> {
     let connection_string = format!("sqlite://{}", db_path);
@@ -21,7 +21,9 @@ pub async fn init_db(db_path: &str) -> Result<SqlitePool, sqlx::Error> {
 
     if auto_vacuum_status.0 == "0" || auto_vacuum_status.0 == "NONE" {
         // Need to set auto_vacuum and then VACUUM to apply it
-        sqlx::query("PRAGMA auto_vacuum = FULL").execute(&pool).await?;
+        sqlx::query("PRAGMA auto_vacuum = FULL")
+            .execute(&pool)
+            .await?;
         sqlx::query("VACUUM").execute(&pool).await?;
     }
 
@@ -34,7 +36,7 @@ pub async fn init_db(db_path: &str) -> Result<SqlitePool, sqlx::Error> {
             message TEXT NOT NULL,
             service TEXT NOT NULL,
             metadata TEXT NOT NULL
-        );"
+        );",
     )
     .execute(&pool)
     .await?;
@@ -62,14 +64,14 @@ pub async fn insert_logs(pool: &SqlitePool, logs: &[LogLine]) -> Result<(), sqlx
 
     let mut tx = pool.begin().await?;
     for log in logs {
-        let metadata_str = serde_json::to_string(&log.metadata)
-            .unwrap_or_else(|_| "{}".to_string());
-        
+        let metadata_str =
+            serde_json::to_string(&log.metadata).unwrap_or_else(|_| "{}".to_string());
+
         let timestamp_ms = log.timestamp.timestamp_millis();
 
         sqlx::query(
             "INSERT INTO logs (timestamp, severity, message, service, metadata)
-             VALUES (?, ?, ?, ?, ?)"
+             VALUES (?, ?, ?, ?, ?)",
         )
         .bind(timestamp_ms)
         .bind(&log.severity)
@@ -84,7 +86,11 @@ pub async fn insert_logs(pool: &SqlitePool, logs: &[LogLine]) -> Result<(), sqlx
     Ok(())
 }
 
-pub async fn enforce_size_limit(pool: &SqlitePool, db_path: &str, limit_bytes: u64) -> Result<(), sqlx::Error> {
+pub async fn enforce_size_limit(
+    pool: &SqlitePool,
+    db_path: &str,
+    limit_bytes: u64,
+) -> Result<(), sqlx::Error> {
     let path = Path::new(db_path);
     if !path.exists() {
         return Ok(());
@@ -125,7 +131,7 @@ pub async fn enforce_size_limit(pool: &SqlitePool, db_path: &str, limit_bytes: u
         let delete_count = std::cmp::max(1000, row_count.0 * 15 / 100);
 
         sqlx::query(
-            "DELETE FROM logs WHERE id IN (SELECT id FROM logs ORDER BY timestamp ASC LIMIT ?)"
+            "DELETE FROM logs WHERE id IN (SELECT id FROM logs ORDER BY timestamp ASC LIMIT ?)",
         )
         .bind(delete_count)
         .execute(pool)

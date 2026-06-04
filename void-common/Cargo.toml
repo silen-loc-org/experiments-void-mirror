@@ -1,0 +1,17 @@
+[package]
+name = "void-common"
+version = "0.1.0"
+edition = "2024"
+description = "Common logging types and data structures shared across Void components."
+license-file = "LICENSE"
+repository = "https://fig.silenlocatelli.ch/silen/void"
+homepage = "https://fig.silenlocatelli.ch/silen/void"
+documentation = "https://docs.rs/void-common"
+readme = "README.md"
+keywords = ["logging", "logger", "void", "common"]
+categories = ["development-tools::debugging"]
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+chrono = { version = "0.4", features = ["serde"] }
